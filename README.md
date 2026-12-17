@@ -1,106 +1,23 @@
-# Policy-to-Torque DOB (`policy-to-torque-dob`)
+# Disturbance-Robust Policy Control
 
-Bridge **low-rate learned manipulation policies (20 Hz)** into **high-rate model-based torque loops (500 Hz – 1 kHz)** with a Generalized Momentum Disturbance Observer, without retraining the policy.
+**Zero retraining, zero domain randomization:** a 500 Hz operational-space torque controller with a Generalized Momentum Disturbance Observer (DOB) runs underneath a frozen 20 Hz manipulation policy, rejecting unmodeled payloads, external wrenches, and joint friction without touching policy weights.
 
-Sim only. Three layers:
-- **Franka Lift torque + Momentum DOB (robosuite, main track):** frozen 20 Hz BC-RNN emitting EE deltas (`OSC_POSE` action language) executed on `JOINT_TORQUE` via a 500 Hz operational-space impedance controller ($\Lambda$ + dynamically consistent nullspace + `TorqueLimiter`) and a 500 Hz Generalized Momentum Disturbance Observer (`MomentumDOB`).
-- **`arm7` torque path (CPU):** 1 kHz inverse dynamics / gravity comp + PD + torque limits + residual `AuthorityGate` on a 7-DoF MuJoCo arm.
-- **Aloha live path (Colab GPU):** frozen Hugging Face ACT (`lerobot/act_aloha_sim_transfer_cube_human`) wired via `PolicyBridge → AuthorityGate → env.step(q_des)` on `gym_aloha/AlohaTransferCube-v0` (position-controlled `50 Hz` command layer).
+- **Task:** 7-DoF Franka Panda cube-grasping and lifting (`Lift`, MuJoCo / robosuite `JOINT_TORQUE`) under unmodeled disturbances and dynamics mismatch — 45 N lateral drag, 50 N reach knocks, a 3.5 kg wrist payload error, and +10 N·m joint stiction.
+- **Policy:** a pretrained, frozen 20 Hz robomimic **BC-RNN** imitation policy trained on clean human demonstrations (`OSC_POSE` end-effector pose deltas + gripper commands).
+- **Result:** matches stock robosuite `OSC_POSE` on clean Lift (**5/5 vs 5/5**) and raises success across all four stress cases from **40% (8/20)** to **100% (20/20)** on identical episode seeds.
 
-| Phase | Status | Notes |
-|-------|--------|-------|
-| 1 Bridge + ID/gcomp + limits | Done | `PolicyBridge`, `ModelBasedController`, `TorqueLimiter` |
-| 2 Authority gate | Done | residual / effort → α |
-| 3 Offline ablation (CPU) | Done | PD vs ID vs ID+gate + EE disturbance |
-| 4 Open Aloha demo → ID stack | Done | `fetch_demo_chunks.py` + `replay_demo_chunks.py` |
-| 5 Frozen ACT on Colab + live replay | Done | `colab_act_bridge.ipynb` (`N=5` Aloha eval + real ACT chunk replay) |
-| 6 Franka Lift operational-space parity (Phase A) | Done | `TaskImpedanceController` on `JOINT_TORQUE`: **5/5 vs 5/5** stock OSC |
-| 7 Franka Lift 500 Hz Momentum DOB (Phase B) | Done | **100% (20/20)** across 4 stress cases vs **40% (8/20)** stock OSC, zero retraining |
+![Unmodeled 3.5 kg wrist payload: Stock OSC vs Impedance + 500 Hz DOB](assets/media/gif_unmodeled_payload_3p5kg_osc_vs_dob.gif)
 
-Limits: simulation only (fixed-base manipulation, no hardware latency or encoder noise); Franka BC-RNN evals use `N=5` identical seeds per case on Colab (`mujoco==2.3.7`, `robosuite@v1.4.1`, `robomimic@v0.4.0`); `gym_aloha` is position-controlled (`50 Hz`).
+*Same frozen 20 Hz BC-RNN checkpoint (zero fine-tuning), identical episode seed, unmodeled 3.5 kg wrist payload. Stock `OSC_POSE` (left) sags and times out at 400 steps (0/5); 500 Hz Impedance + DOB (right) cancels the payload torque and lifts cleanly in 45 steps (5/5).*
 
-## Layout
+## Results
 
-```
-src/act_controls/
-  task_impedance.py   500 Hz operational-space impedance (Lambda, nullspace, SO(3), anti-double-gcomp)
-  dob.py              500 Hz Generalized Momentum DOB (actuator-clipped anti-windup, wrist-safe caps)
-  disturbance.py      phase-based EE wrench & plant-uncertainty suite (payload, friction, drag, bump)
-  franka_lift.py      dual robosuite 1.4/1.5 Panda Lift factory & live MuJoCo state helpers
-  limits.py           torque saturation and rate limiter
-  bridge.py, controller.py, gate.py, plant.py, rollout.py, chunks.py, act_chunks.py, aloha_live.py
-assets/
-  arm7.xml            7-DoF torque-controlled arm
-  media/              plots and side-by-side GIFs from real runs
-scripts/
-  eval_bc_rnn_parity.py     Phase A: frozen BC-RNN osc_stock vs ours
-  eval_bc_rnn_phase_b.py    Phase B: osc_stock vs ours_baseline vs ours_dob + plots + GIFs
-  bench_dob_local.py        local CPU/MuJoCo DOB physics benchmark (no policy)
-  offline_ablation.py, fetch_demo_chunks.py, replay_demo_chunks.py, eval_aloha_live.py
-notebooks/
-  colab_bc_rnn_parity.ipynb, colab_bc_rnn_phase_b.ipynb, colab_act_bridge.ipynb
-tests/
-  test_dob_unit.py, test_task_impedance_unit.py, test_disturbance_unit.py,
-  test_torque_plant_unit.py, test_bridge_wiring.py
-results/              run outputs (gitignored)
-```
+### Phase B — Disturbances & Model Uncertainty (`N=5`, identical per-episode cube seeds)
 
-## Setup
+Same frozen policy weights across every row — no retraining, no domain randomization, and all four stress modes are unmodeled in `qfrc_bias`. Toggling only the DOB on the same 500 Hz torque controller (`Impedance (no DOB)` vs `Impedance + 500 Hz DOB`) isolates the disturbance observer's contribution:
 
-```powershell
-git clone https://github.com/sunilswarna24/policy-to-torque-dob.git
-cd policy-to-torque-dob
-python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-pip install -r requirements.txt
-# Optional for local robosuite 1.5 physics checks:
-pip install -r requirements-franka.txt
-```
-
-## Run (local)
-
-```powershell
-python -m unittest discover -s tests -v
-python scripts/bench_dob_local.py
-python scripts/offline_ablation.py
-```
-
-Colab notebooks (zoo pin stack: Python 3.11, `mujoco==2.3.7`, `torch==2.4.1`, `robosuite@v1.4.1`, `robomimic@v0.4.0`):
-- Phase A parity: `notebooks/colab_bc_rnn_parity.ipynb`
-- Phase B disturbances & uncertainty: `notebooks/colab_bc_rnn_phase_b.ipynb`
-- Frozen ACT on Aloha: `notebooks/colab_act_bridge.ipynb`
-
----
-
-## Franka Lift Control Law (20 Hz policy → 500 Hz torque)
-
-```
-obs @ 20 Hz → Frozen BC-RNN → Δpose (achieved-delta) → 500 Hz Opspace Impedance + Momentum DOB → TorqueLimiter → JOINT_TORQUE
-                                                                ↑________ live M(q), J(q), q̇, τ_applied ________|
-```
-
-Each 20 Hz policy step executes across the 25 MuJoCo physics substeps (`dt = 0.002 s`), preserving stock gripper speed and episode horizon while recomputing torques at 500 Hz:
-
-- **Operational-space impedance:** $\tau_{\text{task}} = J^T \Lambda (K_p e - K_d \dot{x}) + N^T M (k_{n,p}(q_0 - q) - k_{n,d}\dot{q}) + \tau_g$, with decoupled $\Lambda_p = (J_p M^{-1} J_p^T)^+$, $\Lambda_r = (J_r M^{-1} J_r^T)^+$, dynamically consistent nullspace $N = I - M^{-1} J^T \Lambda J$, and SO(3) log-map orientation error.
-- **500 Hz Generalized Momentum DOB (`dob.py`):** estimates external and unmodeled torques without differentiating $\dot{q}$:
-  $$z_k = z_{k-1} + (\tau_{\text{applied}, k-1} - \tau_{\text{bias}, k-1} + r_{k-1})\Delta t + (M_k - M_{k-1})\dot{q}_{k-1}, \qquad r_k = K_O (M_k \dot{q}_k - p_0 - z_k)$$
-  and injects bounded feedforward cancellation $-\beta\,\text{clip}(r_k, \pm \tau_{\text{dob,max}})$ ($K_O = 40\text{ rad/s}$, $\beta = 0.90$, capped at $65\%$ of each joint's physical actuator limit; actual actuator-clipped torque fed back for anti-windup).
-
----
-
-## Franka Lift Results (Frozen BC-RNN, Colab pins)
-
-### Phase A — Clean Lift Parity (`results/bc_rnn_parity.json`, `N=5`, horizon 400)
-
-| Mode | Success | Mean steps | Mean EE error | Max EE error | Saturation (`sat_frac`) |
-|------|--------:|-----------:|--------------:|-------------:|------------------------:|
-| `osc_stock` (`OSC_POSE`) | **1.00 (5/5)** | 43.6 | — | — | — |
-| `ours` (`TaskImpedanceController`, DOB off) | **1.00 (5/5)** | 41.4 | 23.2 mm | 53.1 mm | 0.58% |
-
-### Phase B — Disturbances & Model Uncertainty (`results/bc_rnn_phase_b.json`, `N=5`, identical per-episode seeds)
-
-| Case | `osc_stock` | `ours_baseline` (DOB off) | **`ours_dob` (500 Hz DOB)** | `ours_dob` mean steps | `ours_dob` sat |
-|------|------------:|--------------------------:|----------------------------:|----------------------:|---------------:|
+| Stress case | Stock OSC (`OSC_POSE`) | Impedance (no DOB) | **Impedance + 500 Hz DOB** | Mean steps (DOB) | Torque sat (DOB) |
+|-------------|-----------------------:|-------------------:|---------------------------:|-----------------:|-----------------:|
 | `clean` | 100% (5/5) | 100% (5/5) | **100% (5/5)** | 44.4 | 0.46% |
 | `sustained_drag_45N` (45 N lateral drag) | 20% (1/5) | 40% (2/5) | **100% (5/5)** | 63.2 | 3.25% |
 | `bump_approach_50N` (50 N reach knock) | 100% (5/5) | 100% (5/5) | **100% (5/5)** | 52.4 | 1.96% |
@@ -108,52 +25,108 @@ Each 20 Hz policy step executes across the 25 MuJoCo physics substeps (`dt = 0.0
 | `joint_friction_10Nm` (+10/+3 N·m stiction) | 40% (2/5) | 40% (2/5) | **100% (5/5)** | 47.0 | 0.67% |
 | **All 4 stress cases (20 eps)** | **40% (8/20)** | **45% (9/20)** | **100% (20/20)** | — | **≤ 3.3%** |
 
+Transient knocks (`bump_approach_50N`) recover under impedance alone, though DOB cuts torque saturation from 11.7% to 1.96%. Persistent unmodeled loads (drag, payload, stiction) create steady-state pose offsets that break grasps under pure impedance; the 500 Hz DOB estimates and cancels them inside ~25 ms without touching policy weights.
+
 ![Phase B frozen BC-RNN benchmark](assets/media/bc_rnn_phase_b_summary.png)
 
-Side-by-side rollouts on identical seeds (left: Stock OSC, right: Ours + 500 Hz DOB):
+### Phase A — Clean Lift Parity (`N=5`, horizon 400)
 
-| Unmodeled 3.5 kg wrist payload (`0% → 100%`) | 45 N sustained lateral drag (`20% → 100%`) | Unmodeled joint stiction (`40% → 100%`) |
-|---|---|---|
-| ![Unmodeled payload](assets/media/gif_unmodeled_payload_3p5kg_osc_vs_dob.gif) | ![Sustained drag](assets/media/gif_sustained_drag_45N_osc_vs_dob.gif) | ![Joint friction](assets/media/gif_joint_friction_10Nm_osc_vs_dob.gif) |
+Before adding disturbances, the 500 Hz torque loop was verified against stock `OSC_POSE` on clean Lift to rule out baseline regressions:
 
-### Local MuJoCo DOB Tracking Verification (`results/local_dob_benchmark.json`, robosuite 1.5, closed-loop EE reference)
+| Controller | Success | Mean steps | Mean EE error | Max EE error | Torque sat |
+|------------|--------:|-----------:|--------------:|-------------:|-----------:|
+| Stock OSC (`OSC_POSE`) | **100% (5/5)** | 43.6 | — | — | — |
+| Impedance (no DOB) | **100% (5/5)** | 41.4 | 23.2 mm | 53.1 mm | 0.58% |
+
+### Additional Stress Rollouts & Local DOB Verification
+
+**45 N sustained lateral drag (20% → 100%, 3.5× faster on shared seed)**
+
+![45 N sustained lateral drag: Stock OSC vs Impedance + 500 Hz DOB](assets/media/gif_sustained_drag_45N_osc_vs_dob.gif)
+
+**Unmodeled joint stiction & damping (40% → 100%, 1.9× faster on shared seed)**
+
+![Unmodeled joint stiction: Stock OSC vs Impedance + 500 Hz DOB](assets/media/gif_joint_friction_10Nm_osc_vs_dob.gif)
+
+**Local MuJoCo physics verification (robosuite 1.5, closed-loop EE reference without policy):** confirms that the DOB residual norm $\|\hat{r}\|$ tracks true external joint torque $\|J^T F_{\text{ext}}\|$ across the 45 N drag window and cuts steady-state EE tracking error back toward clean baseline.
 
 ![Local DOB benchmark](assets/media/local_dob_benchmark.png)
 
----
+## How It Works
 
-## Earlier `arm7` & Aloha Runs
+```text
+obs @ 20 Hz ─▶ Frozen BC-RNN ─▶ delta pose (achieved-delta)
+                                       │
+                                       ▼
+          500 Hz Opspace Impedance + Momentum DOB ─▶ TorqueLimiter ─▶ JOINT_TORQUE
+                       ▲                                                   │
+                       └─────── live M(q), J(q), qdot, tau_applied ────────┘
+```
 
-Locked `arm7` parameters: `dt = 0.001 s` (1 kHz), policy stream `20 Hz`, chunk horizon `16`, EE disturbance `(28, 0, -12)` N for `0.25 s`, `Kp = 80`, `Kd = 8`.
+Each 20 Hz policy action executes across all 25 MuJoCo physics substeps (`dt = 0.002 s`), preserving stock gripper cadence and episode horizon while recomputing joint torques at 500 Hz:
 
-### 1. Synthetic chunks → `arm7` (`results/offline_ablation.json`)
+1. **Achieved-delta action semantics:** policy deltas scale to `±0.05 m` / `±0.5 rad` relative to the live end-effector pose (`p_des = p_curr + dp`, `R_des = exp([dtheta]x) R_curr`), matching `OSC_POSE` and preventing target integrator windup.
+2. **Operational-space impedance (`task_impedance.py`):** decoupled operational-space inertia ($\Lambda_p$, $\Lambda_r$), dynamically consistent nullspace $N = I - M^{-1} J^T \Lambda J$ ($J M^{-1} N^T = 0$), SO(3) log-map orientation error, and automatic cancellation of robosuite 1.4.1's built-in torque compensation to avoid double gravity bias.
+3. **Generalized Momentum DOB (`dob.py`):** estimates external wrenches, unmodeled payload weight, and joint stiction/damping without differentiating $\dot{q}$, then injects bounded feedforward cancellation $-\beta \cdot \text{clip}(r_k, \pm \tau_{\text{dob,max}})$ ($K_O = 40\text{ rad/s}$, $\beta = 0.90$, capped at 65% of each joint's physical actuator limit; actuator-clipped $\tau_{\text{applied}}$ feeds back into $z_k$ for anti-windup).
 
-| Mode | track RMSE (rad) | τ RMS (N·m) | e peak in disturb | α mean | α disturb min |
-|--|--:|--:|--:|--:|--:|
-| `pd` | 0.0531 | 4.064 | 0.186 | 1.000 | 1.000 |
-| `id` | 0.0446 | 3.206 | 0.226 | 1.000 | 1.000 |
-| `id_gate` | 0.0437 | 3.113 | 0.227 | 0.977 | 0.874 |
+$$
+\tau_{\text{task}} = J^T \Lambda (K_p e - K_d \dot{x}) + N^T M \left(k_{n,p}(q_0 - q) - k_{n,d}\dot{q}\right) + \tau_g
+$$
 
-### 2. Open Aloha demo chunks → `arm7` (`results/demo_chunk_ablation.json`, 50 chunks × 16)
+$$
+z_k = z_{k-1} + (\tau_{\text{applied}, k-1} - \tau_{\text{bias}, k-1} + r_{k-1})\Delta t + (M_k - M_{k-1})\dot{q}_{k-1}, \qquad r_k = K_O (M_k \dot{q}_k - p_0 - z_k)
+$$
 
-| Mode | track RMSE (rad) | τ RMS (N·m) | α mean |
-|--|--:|--:|--:|
-| `pd` | 0.0632 | 3.876 | 1.000 |
-| `id_pd` | 0.0493 | 3.787 | 1.000 |
-| `id_pd_gate` | 0.0495 | 3.784 | 0.998 |
+## Project Layout
 
-### 3. Live frozen ACT on Aloha (`results/act_aloha_ablation.json`, Colab T4, `N=5`, `stride=16`, `max_steps=400`)
+```text
+src/policy_to_torque/
+  task_impedance.py   500 Hz operational-space impedance (Lambda, nullspace, SO(3), anti-double-gcomp)
+  dob.py              500 Hz Generalized Momentum DOB (actuator-clipped anti-windup, wrist-safe caps)
+  disturbance.py      phase-based EE wrench & plant-uncertainty suite (payload, friction, drag, bump)
+  franka_lift.py      dual robosuite 1.4/1.5 Panda Lift factory & live MuJoCo state helpers
+  limits.py           torque saturation and rate limiter
+  torque_plant.py     gravity/bias torques and JOINT_TORQUE action packing
+scripts/
+  eval_bc_rnn_parity.py     Phase A: frozen BC-RNN clean Lift parity
+  eval_bc_rnn_phase_b.py    Phase B: 3-arm disturbance & uncertainty benchmark + plots + GIFs
+  bench_dob_local.py        local MuJoCo DOB physics benchmark (no policy)
+  smoke_lift_torque.py      gravity-hold vs zero-torque sanity check
+  fetch_bc_rnn_lift.py      robomimic zoo checkpoint downloader
+notebooks/
+  colab_bc_rnn_parity.ipynb, colab_bc_rnn_phase_b.ipynb
+tests/
+  test_dob_unit.py, test_task_impedance_unit.py, test_disturbance_unit.py, test_torque_plant_unit.py
+assets/media/               summary plots and side-by-side rollout GIFs
+results/                    run outputs (gitignored)
+```
 
-| Mode | success (`N=5`) | mean max reward | track RMSE | cmd jerk RMS | α mean (min) | infer ms |
-|--|--:|--:|--:|--:|--:|--:|
-| `act_stock` | 0.80 (4/5) | 3.60 | 0.3507 | 1676.4 | 1.000 (1.000) | 4.4 |
-| `act_bridge` | 0.20 (1/5) | 2.00 | 0.3249 | 3780.6 | 1.000 (1.000) | 25.9 |
-| `act_bridge_gate` | 0.00 (0/5) | 2.00 | 0.3306 | 2419.2 | 0.914 (0.582) | 25.9 |
+## Setup & Run
 
-### 4. Live frozen ACT chunks → `arm7` (`results/act_live_ablation.json`, 19 chunks × 16 from ep 0)
+```powershell
+git clone https://github.com/sunilswarna24/disturbance-robust-policy-control.git
+cd disturbance-robust-policy-control
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
 
-| Mode | track RMSE (rad) | τ RMS (N·m) | α mean |
-|--|--:|--:|--:|
-| `pd` | 0.0625 | 5.381 | 1.000 |
-| `id_pd` | 0.0374 | 5.296 | 1.000 |
-| `id_pd_gate` | 0.0373 | 5.297 | 0.998 |
+# Unit tests (no robosuite required):
+python -m unittest discover -s tests -v
+
+# Local MuJoCo DOB physics benchmark (requires robosuite):
+pip install -r requirements-franka.txt
+python scripts/bench_dob_local.py
+```
+
+Frozen BC-RNN evaluations run on Colab under robomimic zoo pins (Python 3.11, `mujoco==2.3.7`, `torch==2.4.1`, `robosuite@v1.4.1`, `robomimic@v0.4.0`):
+- Phase A parity: `notebooks/colab_bc_rnn_parity.ipynb`
+- Phase B disturbances & uncertainty: `notebooks/colab_bc_rnn_phase_b.ipynb`
+
+## Status & Limits
+
+| Phase | Status | Result |
+|-------|--------|--------|
+| A — Clean Lift parity | Done | Impedance (no DOB): **5/5** (41.4 steps) vs Stock OSC: **5/5** (43.6 steps) |
+| B — 500 Hz Momentum DOB under stress | Done | Impedance + 500 Hz DOB: **100% (20/20)** vs Stock OSC: **40% (8/20)** & Impedance (no DOB): **45% (9/20)** |
+
+Limits: simulation only (fixed-base Franka Panda Lift in MuJoCo, without hardware joint-torque sensor noise or control-loop latency); BC-RNN evaluations run `N=5` identical episode seeds per stress case under the pinned Colab environment above.
