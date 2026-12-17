@@ -1,7 +1,4 @@
-"""Pain #3: JOINT_TORQUE Lift — gravity hold vs zero-τ collapse.
-
-Proves we can plant τ into the same Franka Lift task before any bridge plumbing.
-"""
+"""JOINT_TORQUE Lift sanity check — gravity hold vs zero-torque sag."""
 
 from __future__ import annotations
 
@@ -14,8 +11,8 @@ sys.path.insert(0, str(ROOT / "src"))
 
 import numpy as np
 
-from act_controls.franka_lift import ee_pos, joint_state, make_lift
-from act_controls.torque_plant import (
+from policy_to_torque.franka_lift import ee_pos, joint_state, make_lift
+from policy_to_torque.torque_plant import (
     clip_tau,
     gravity_torques,
     pack_torque_action,

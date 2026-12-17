@@ -13,8 +13,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from act_controls.dob import DOBConfig, MomentumDOB
-from act_controls.franka_lift import (
+from policy_to_torque.dob import DOBConfig, MomentumDOB
+from policy_to_torque.franka_lift import (
     _arm_controller,
     ee_pos,
     ee_site_name,
@@ -22,8 +22,8 @@ from act_controls.franka_lift import (
     plant_adds_torque_compensation,
     qvel_indices,
 )
-from act_controls.limits import LimitConfig, TorqueLimiter
-from act_controls.torque_plant import gravity_torques, pack_torque_action
+from policy_to_torque.limits import LimitConfig, TorqueLimiter
+from policy_to_torque.torque_plant import gravity_torques, pack_torque_action
 
 
 def _mj_model_data(sim):

@@ -1,8 +1,8 @@
-"""Franka Lift env factories — robosuite 1.4 and 1.5.
+"""Franka Lift environment factories and live MuJoCo state helpers (robosuite 1.4 and 1.5).
 
-Two plants, same robot/task:
-  - OSC_POSE: stock zoo / fair \"Controls absent\" command layer
-  - JOINT_TORQUE: our torque loop (hidden gcomp disabled when the API allows)
+Two command layers on the same Panda Lift task:
+  - OSC_POSE: stock robosuite operational-space baseline
+  - JOINT_TORQUE: direct joint-torque plant (built-in compensation disabled or detected)
 """
 
 from __future__ import annotations

@@ -11,7 +11,7 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from act_controls.dob import DOBConfig, MomentumDOB
+from policy_to_torque.dob import DOBConfig, MomentumDOB
 
 
 class TestMomentumDOB(unittest.TestCase):

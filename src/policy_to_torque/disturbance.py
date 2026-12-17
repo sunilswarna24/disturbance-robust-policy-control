@@ -166,7 +166,7 @@ class DisturbRuntime:
 
 
 def apply_force_or_clear(env, force: np.ndarray | None) -> None:
-    from act_controls.franka_lift import apply_ee_force, clear_ee_force
+    from policy_to_torque.franka_lift import apply_ee_force, clear_ee_force
 
     if force is None:
         clear_ee_force(env)
@@ -202,7 +202,7 @@ class StressCase:
 
 def apply_uncertainty(env, unc: UncertaintyConfig) -> np.ndarray | None:
     """Apply model uncertainties after env.reset(); return constant wrist wrench if any."""
-    from act_controls.franka_lift import _arm_controller, qvel_indices
+    from policy_to_torque.franka_lift import _arm_controller, qvel_indices
 
     idxs = qvel_indices(env)
     model = env.sim.model

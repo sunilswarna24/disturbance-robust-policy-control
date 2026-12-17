@@ -20,7 +20,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 
-from act_controls.disturbance import (
+from policy_to_torque.disturbance import (
     DisturbRuntime,
     StressCase,
     apply_force_or_clear,
@@ -28,8 +28,8 @@ from act_controls.disturbance import (
     combine_forces,
     phase_b_cases,
 )
-from act_controls.franka_lift import _arm_controller, ee_pos, make_lift
-from act_controls.task_impedance import (
+from policy_to_torque.franka_lift import _arm_controller, ee_pos, make_lift
+from policy_to_torque.task_impedance import (
     TaskImpedanceConfig,
     TaskImpedanceController,
     site_jacobian,
@@ -247,44 +247,62 @@ def main() -> int:
     print(f"\nwrote {out_json}")
 
     # 2-panel diagnostic plot
-    fig, axes = plt.subplots(1, 2, figsize=(12.5, 4.6), dpi=150)
+    fig, axes = plt.subplots(1, 2, figsize=(12.6, 5.0), dpi=150)
+
+    pretty = {
+        "clean": "Clean",
+        "sustained_drag_45N": "45 N Drag",
+        "bump_approach_50N": "50 N Bump",
+        "unmodeled_payload_3p5kg": "3.5 kg Payload",
+        "joint_friction_10Nm": "10 N·m Friction",
+    }
 
     # Left: mean EE error bar chart across all 5 cases
     ax = axes[0]
     names = [c.name for c in cases]
     x = np.arange(len(names))
     w = 0.26
-    ax.bar(x - w, [results[n]["osc_stock"]["mean_err_mm"] for n in names], w, label="osc_stock", color="#6b7280")
-    ax.bar(x, [results[n]["ours_baseline"]["mean_err_mm"] for n in names], w, label="ours_baseline", color="#d97706")
-    ax.bar(x + w, [results[n]["ours_dob"]["mean_err_mm"] for n in names], w, label="ours_dob (500 Hz DOB)", color="#0f766e")
+    ax.bar(x - w, [results[n]["osc_stock"]["mean_err_mm"] for n in names], w, label="Stock OSC", color="#6b7280")
+    ax.bar(x, [results[n]["ours_baseline"]["mean_err_mm"] for n in names], w, label="Impedance (no DOB)", color="#d97706")
+    ax.bar(x + w, [results[n]["ours_dob"]["mean_err_mm"] for n in names], w, label="Impedance + 500 Hz DOB", color="#0f766e")
     ax.set_xticks(x)
-    ax.set_xticklabels(names, rotation=22, ha="right", fontsize=8.5)
+    ax.set_xticklabels([pretty.get(n, n) for n in names], fontsize=8.8)
+    ax.set_ylim(0, 38)
     ax.set_ylabel("Mean EE tracking error (mm)")
-    ax.set_title("Local Lift physics: EE tracking under disturbances & uncertainty")
+    ax.set_title("Local Lift physics: EE tracking under stress")
     ax.grid(axis="y", alpha=0.3)
-    ax.legend(fontsize=8.5)
+    ax.legend(fontsize=8.2, loc="upper left", ncol=3, frameon=False)
 
     # Right: sustained_drag_45N time series (EE error + DOB residual vs true J^T F_ext)
     ax2 = axes[1]
     t_sec = np.arange(len(refs)) / 20.0
     drag = results["sustained_drag_45N"]
-    ax2.plot(t_sec, drag["osc_stock"]["errs_mm"], label="osc_stock EE err (mm)", color="#6b7280", lw=1.8)
-    ax2.plot(t_sec, drag["ours_baseline"]["errs_mm"], "--", label="ours_baseline EE err (mm)", color="#d97706", lw=1.5)
-    ax2.plot(t_sec, drag["ours_dob"]["errs_mm"], label="ours_dob EE err (mm)", color="#0f766e", lw=2.0)
-    ax2.axvspan(8 / 20.0, (8 + 45) / 20.0, color="#ef4444", alpha=0.09, label="45 N drag active")
+    ax2.plot(t_sec, drag["osc_stock"]["errs_mm"], label="Stock OSC err", color="#6b7280", lw=1.8)
+    ax2.plot(t_sec, drag["ours_baseline"]["errs_mm"], "--", label="Impedance (no DOB)", color="#d97706", lw=1.5)
+    ax2.plot(t_sec, drag["ours_dob"]["errs_mm"], label="Impedance + DOB", color="#0f766e", lw=2.1)
+    ax2.axvspan(8 / 20.0, (8 + 45) / 20.0, color="#ef4444", alpha=0.08, label="45 N drag")
     ax2.set_xlabel("Time (s)")
     ax2.set_ylabel("EE tracking error (mm)")
-    ax2.set_title("sustained_drag_45N: tracking + DOB estimate")
+    ax2.set_ylim(0, 56)
+    ax2.set_title("45 N sustained drag: tracking + DOB estimate")
     ax2.grid(alpha=0.3)
 
     ax2_r = ax2.twinx()
-    ax2_r.plot(t_sec, drag["ours_dob"]["true_ext_norms"], ":", color="#991b1b", lw=1.4, label="true ||J^T F_ext|| (Nm)")
-    ax2_r.plot(t_sec, drag["ours_dob"]["r_est_norms"], "-.", color="#2563eb", lw=1.5, label="DOB ||r_est|| (Nm)")
-    ax2_r.set_ylabel("External joint torque norm (Nm)")
+    ax2_r.plot(t_sec, drag["ours_dob"]["true_ext_norms"], ":", color="#991b1b", lw=1.5, label=r"true $\|J^T F_{\mathrm{ext}}\|$")
+    ax2_r.plot(t_sec, drag["ours_dob"]["r_est_norms"], "-.", color="#2563eb", lw=1.6, label=r"DOB $\|\hat{r}\|$")
+    ax2_r.set_ylabel("External joint torque norm (N·m)")
+    ax2_r.set_ylim(0, 52)
 
     lines1, labels1 = ax2.get_legend_handles_labels()
     lines2, labels2 = ax2_r.get_legend_handles_labels()
-    ax2.legend(lines1 + lines2, labels1 + labels2, fontsize=7.5, loc="upper right")
+    ax2.legend(
+        lines1 + lines2,
+        labels1 + labels2,
+        fontsize=7.6,
+        loc="upper center",
+        ncol=3,
+        frameon=False,
+    )
 
     fig.tight_layout()
     out_png = ROOT / "results" / "local_dob_benchmark.png"

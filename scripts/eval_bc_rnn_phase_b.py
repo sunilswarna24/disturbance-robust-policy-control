@@ -26,7 +26,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 
-from act_controls.disturbance import (
+from policy_to_torque.disturbance import (
     DisturbRuntime,
     StressCase,
     apply_force_or_clear,
@@ -34,8 +34,8 @@ from act_controls.disturbance import (
     combine_forces,
     phase_b_cases,
 )
-from act_controls.franka_lift import check_success, make_lift, policy_obs_from_env
-from act_controls.task_impedance import TaskImpedanceConfig, TaskImpedanceController
+from policy_to_torque.franka_lift import check_success, make_lift, policy_obs_from_env
+from policy_to_torque.task_impedance import TaskImpedanceConfig, TaskImpedanceController
 
 CKPT_DEFAULT = ROOT / "checkpoints" / "lift_ph_low_dim_epoch_1000_succ_100.pth"
 
@@ -204,7 +204,7 @@ def _save_side_by_side_gif(
 
 
 def _plot_summary(case_names: list[str], summary: dict, modes: list[str], out_png: Path) -> None:
-    fig, axes = plt.subplots(1, 2, figsize=(12.2, 4.5), dpi=150)
+    fig, axes = plt.subplots(1, 2, figsize=(12.2, 4.9), dpi=150)
     x = np.arange(len(case_names))
     colors = {
         "osc_stock": "#6b7280",
@@ -213,36 +213,63 @@ def _plot_summary(case_names: list[str], summary: dict, modes: list[str], out_pn
     }
     labels = {
         "osc_stock": "Stock OSC",
-        "ours_baseline": "Ours (baseline)",
-        "ours_dob": "Ours + 500 Hz DOB",
+        "ours_baseline": "Impedance (no DOB)",
+        "ours_dob": "Impedance + 500 Hz DOB",
     }
-    w = 0.25 if len(modes) == 3 else 0.35
+    pretty = {
+        "clean": "Clean",
+        "sustained_drag_45N": "45 N Drag",
+        "bump_approach_50N": "50 N Bump",
+        "unmodeled_payload_3p5kg": "3.5 kg Payload",
+        "joint_friction_10Nm": "10 N·m Friction",
+    }
+    tick_labels = [pretty.get(c, c) for c in case_names]
+    w = 0.27 if len(modes) == 3 else 0.35
     offsets = np.linspace(-w * (len(modes) - 1) / 2.0, w * (len(modes) - 1) / 2.0, len(modes))
 
     ax = axes[0]
     for off, m in zip(offsets, modes):
         vals = [summary[c][m]["success_rate"] * 100.0 for c in case_names]
-        ax.bar(x + off, vals, w, label=labels.get(m, m), color=colors.get(m, "#2563eb"))
+        bars = ax.bar(x + off, vals, w, label=labels.get(m, m), color=colors.get(m, "#2563eb"))
+        for b, v in zip(bars, vals):
+            ax.text(
+                b.get_x() + b.get_width() / 2.0,
+                v + 2.2,
+                f"{int(round(v))}%",
+                ha="center",
+                va="bottom",
+                fontsize=6.5,
+                color="#1f2937",
+            )
     ax.set_xticks(x)
-    ax.set_xticklabels(case_names, rotation=22, ha="right", fontsize=8.5)
-    ax.set_ylim(0, 110)
+    ax.set_xticklabels(tick_labels, fontsize=9)
+    ax.set_ylim(0, 116)
     ax.set_ylabel("Success rate (%)")
     ax.set_title("Frozen BC-RNN on Franka Lift: success under stress")
     ax.grid(axis="y", alpha=0.3)
-    ax.legend(fontsize=8.5)
 
     ax2 = axes[1]
     for off, m in zip(offsets, modes):
         vals = [summary[c][m]["mean_steps"] for c in case_names]
         ax2.bar(x + off, vals, w, label=labels.get(m, m), color=colors.get(m, "#2563eb"))
     ax2.set_xticks(x)
-    ax2.set_xticklabels(case_names, rotation=22, ha="right", fontsize=8.5)
+    ax2.set_xticklabels(tick_labels, fontsize=9)
+    ax2.set_ylim(0, 440)
     ax2.set_ylabel("Mean steps (lower = faster lift; 400 = timeout)")
     ax2.set_title("Episode length across stress cases")
     ax2.grid(axis="y", alpha=0.3)
-    ax2.legend(fontsize=8.5)
 
-    fig.tight_layout()
+    handles, leg_labels = ax.get_legend_handles_labels()
+    fig.legend(
+        handles,
+        leg_labels,
+        loc="upper center",
+        ncol=len(modes),
+        frameon=False,
+        fontsize=9.5,
+        bbox_to_anchor=(0.5, 0.99),
+    )
+    fig.tight_layout(rect=(0.0, 0.0, 1.0, 0.91))
     fig.savefig(out_png)
     plt.close(fig)
 
@@ -337,7 +364,7 @@ def main() -> int:
             r_l, f_l = gif_store["osc_stock"]
             r_r, f_r = gif_store["ours_dob"]
             tag_l = f"Stock OSC ({'PASS' if r_l['success'] else 'FAIL'}, {r_l['steps']} st)"
-            tag_r = f"Ours + DOB ({'PASS' if r_r['success'] else 'FAIL'}, {r_r['steps']} st)"
+            tag_r = f"Impedance + DOB ({'PASS' if r_r['success'] else 'FAIL'}, {r_r['steps']} st)"
             gif_path = out_dir / f"gif_{case.name}_osc_vs_dob.gif"
             if _save_side_by_side_gif(f_l, f_r, tag_l, tag_r, gif_path):
                 gif_written.append(gif_path.name)
