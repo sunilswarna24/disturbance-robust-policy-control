@@ -1,0 +1,18 @@
+# Strict zoo pins for frozen BC-RNN Lift (stock smoke gate).
+# Use a SEPARATE Python 3.11 env (Colab or Linux). Not for this Windows 3.12 venv.
+#
+#   python3.11 -m venv .venv-zoo
+#   source .venv-zoo/bin/activate   # or .\.venv-zoo\Scripts\Activate.ps1
+#   pip install -r requirements-franka-zoo.txt
+#
+# Pins follow the robomimic 0.4 + robosuite 1.4.1 path that still loads
+# v0.1 zoo checkpoints without mujoco-py / offline_study.
+
+torch==2.4.1
+numpy==1.26.4
+mujoco==2.3.7
+h5py>=3.10
+tqdm>=4.66
+# Install from git at known tags/commits (pin in the smoke script / Colab cell):
+#   pip install "git+https://github.com/ARISE-Initiative/robosuite.git@v1.4.1"
+#   pip install "git+https://github.com/ARISE-Initiative/robomimic.git@v0.4.0"
