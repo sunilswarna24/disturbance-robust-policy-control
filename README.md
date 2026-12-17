@@ -1,6 +1,6 @@
-# ACT Realtime Controls
+# Policy-to-Torque DOB (`policy-to-torque-dob`)
 
-Bridge **low-rate learned manipulation policies (20 Hz)** into **high-rate model-based torque loops (500 Hz – 1 kHz)** without retraining the policy.
+Bridge **low-rate learned manipulation policies (20 Hz)** into **high-rate model-based torque loops (500 Hz – 1 kHz)** with a Generalized Momentum Disturbance Observer, without retraining the policy.
 
 Sim only. Three layers:
 - **Franka Lift torque + Momentum DOB (robosuite, main track):** frozen 20 Hz BC-RNN emitting EE deltas (`OSC_POSE` action language) executed on `JOINT_TORQUE` via a 500 Hz operational-space impedance controller ($\Lambda$ + dynamically consistent nullspace + `TorqueLimiter`) and a 500 Hz Generalized Momentum Disturbance Observer (`MomentumDOB`).
@@ -48,7 +48,8 @@ results/              run outputs (gitignored)
 ## Setup
 
 ```powershell
-cd act-realtime-controls
+git clone https://github.com/sunilswarna24/policy-to-torque-dob.git
+cd policy-to-torque-dob
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
