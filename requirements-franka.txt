@@ -1,21 +1,10 @@
-# Franka Lift accessories (pain-first). Install into the project venv:
-#   pip install -r requirements-franka.txt
-#
-# Hard pin: robosuite 1.5.x still reads MjData.qM, which MuJoCo removed in 3.4+.
-# mujoco==3.3.0 is the highest 3.3 line that keeps qM and has a cp312 Windows wheel.
-#
-# Zoo BC-RNN: policy LOADS on this 3.12 stack (robomimic 0.4 editable + torchvision),
-# but stock Lift SUCCESS needs robosuite≈1.4.1 + mujoco 2.3.7 (Python 3.11 / Colab).
-# On 1.5.2 here, closed-loop success stayed 0/3 — use demos for Controls ablations.
+# Optional local robosuite 1.5 environment for CPU MuJoCo physics verification.
+# Note: robosuite 1.5 reads MjData.qM (removed in MuJoCo 3.4+); pin mujoco==3.3.0.
+# Frozen BC-RNN Lift evaluation requires the Colab/Linux zoo pins in requirements-franka-zoo.txt.
 
 robosuite>=1.4.1,<1.6
 mujoco==3.3.0
 h5py>=3.10
-torch>=2.1
-torchvision>=0.16
 tqdm>=4.66
-imageio
-imageio-ffmpeg
-psutil
-tensorboardX
-# robomimic: pip install --no-deps -e <clone @v0.4.0>  (egl_probe fails on Windows)
+imageio>=2.31
+pillow>=10.0

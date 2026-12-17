@@ -1,4 +1,4 @@
-"""Unit tests for torque plant accessories (no robosuite required)."""
+"""Unit tests for torque plant helpers (no robosuite required)."""
 
 from __future__ import annotations
 
@@ -11,8 +11,7 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from act_controls.torque_plant import (
-    OSCDeltaTarget,
+from policy_to_torque.torque_plant import (
     clip_tau,
     pack_torque_action,
     pd_torques,
@@ -20,12 +19,6 @@ from act_controls.torque_plant import (
 
 
 class TestTorquePlant(unittest.TestCase):
-    def test_osc_delta_clips(self):
-        t = OSCDeltaTarget(pos=np.zeros(3), axis_angle=np.zeros(3))
-        t.apply_delta(np.array([1.0, 0, 0, 2.0, 0, 0, -1.0]))
-        self.assertAlmostEqual(t.pos[0], 0.05)
-        self.assertAlmostEqual(t.axis_angle[0], 0.5)
-
     def test_pack_and_clip(self):
         a = pack_torque_action(np.ones(7) * 10.0, grip=-1.0)
         self.assertEqual(a.shape, (8,))

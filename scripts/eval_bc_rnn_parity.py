@@ -18,8 +18,8 @@ sys.path.insert(0, str(ROOT / "src"))
 
 import numpy as np
 
-from act_controls.franka_lift import check_success, make_lift, policy_obs_from_env
-from act_controls.task_impedance import TaskImpedanceConfig, TaskImpedanceController
+from policy_to_torque.franka_lift import check_success, make_lift, policy_obs_from_env
+from policy_to_torque.task_impedance import TaskImpedanceConfig, TaskImpedanceController
 
 CKPT_DEFAULT = ROOT / "checkpoints" / "lift_ph_low_dim_epoch_1000_succ_100.pth"
 
@@ -134,7 +134,7 @@ def main() -> int:
         damping_ratio=args.damping_ratio,
         nullspace_kp=args.nullspace_kp,
         tau_max=args.tau_max,
-        recovery_enable=False,
+        dob_enable=False,
     )
 
     rows = []
@@ -207,7 +207,7 @@ def main() -> int:
         "damping_ratio": args.damping_ratio,
         "nullspace_kp": args.nullspace_kp,
         "tau_max": args.tau_max,
-        "recovery_enable": False,
+        "dob_enable": False,
     }
     report = {"summary": summary, "rows": rows}
     out = ROOT / "results" / "bc_rnn_parity.json"

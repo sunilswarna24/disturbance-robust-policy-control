@@ -1,7 +1,8 @@
-"""Operational-space task impedance on JOINT_TORQUE (Phase A foundation).
+"""Operational-space task impedance on JOINT_TORQUE (+ optional Momentum DOB).
 
 Policy EE deltas (OSC_POSE language, relative to current EE pose) →
-high-rate (500 Hz) operational-space impedance τ = Jᵀ Λ (Kp e - Kd ẋ) + τ_null + τ_g
+high-rate (500 Hz) operational-space impedance:
+    tau = J^T Lambda (Kp e - Kd x_dot) + tau_null + tau_g + tau_dob
 executed across the MuJoCo substeps of a 20 Hz Lift environment so gripper speed,
 horizon, and observable updates stay identical to stock OSC_POSE.
 """
@@ -12,7 +13,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from act_controls.franka_lift import (
+from policy_to_torque.dob import DOBConfig, MomentumDOB
+from policy_to_torque.franka_lift import (
     _arm_controller,
     ee_pos,
     ee_site_name,
@@ -20,8 +22,8 @@ from act_controls.franka_lift import (
     plant_adds_torque_compensation,
     qvel_indices,
 )
-from act_controls.limits import LimitConfig, TorqueLimiter
-from act_controls.torque_plant import gravity_torques, pack_torque_action
+from policy_to_torque.limits import LimitConfig, TorqueLimiter
+from policy_to_torque.torque_plant import gravity_torques, pack_torque_action
 
 
 def _mj_model_data(sim):
@@ -51,7 +53,6 @@ def mat_to_rotvec(R: np.ndarray) -> np.ndarray:
     if th < 1e-12:
         return np.zeros(3)
     if np.pi - th < 1e-4:
-        # Near pi: (R + I) / 2 ≈ k k^T
         diag = np.maximum((np.diag(R) + 1.0) * 0.5, 0.0)
         i = int(np.argmax(diag))
         ki = float(np.sqrt(diag[i]))
@@ -156,12 +157,12 @@ class TaskImpedanceConfig:
     pinv_rcond: float = 1e-4
     tau_max: float = 80.0
     dtau_max: float = 8000.0  # N·m/s
-    # Phase B (off in Phase A)
-    recovery_enable: bool = False
-    recovery_pos_thresh: float = 0.03
-    recovery_ori_thresh: float = 0.2
-    recovery_kp_scale: float = 2.0
-    recovery_kd_scale: float = 1.5
+    # Phase B: 500 Hz Generalized Momentum DOB (off in Phase A baseline)
+    dob_enable: bool = False
+    dob_gain: float = 40.0  # rad/s
+    dob_beta: float = 0.90  # cancellation fraction [0, 1)
+    dob_max_tau: float = 40.0  # N·m cap
+    dob_act_frac: float = 0.65  # max fraction of per-joint actuator range
 
     def resolved_kd(self) -> tuple[float, float]:
         kd_p = (
@@ -178,7 +179,7 @@ class TaskImpedanceConfig:
 
 
 class TaskImpedanceController:
-    """OSC-compatible operational-space impedance on a 20 Hz JOINT_TORQUE plant."""
+    """OSC-compatible operational-space impedance (+ optional DOB) on 20 Hz JOINT_TORQUE."""
 
     def __init__(self, cfg: TaskImpedanceConfig | None = None):
         self.cfg = cfg or TaskImpedanceConfig()
@@ -187,18 +188,37 @@ class TaskImpedanceController:
         self.q_null = np.zeros(7)
         self._grip = -1.0
         self._plant_gcomp = False
+        self._act_min = np.full(7, -self.cfg.tau_max, dtype=float)
+        self._act_max = np.full(7, self.cfg.tau_max, dtype=float)
         self.limiter = TorqueLimiter(
             7, LimitConfig(tau_max=self.cfg.tau_max, dtau_max=self.cfg.dtau_max)
+        )
+        self.dob = MomentumDOB(
+            7,
+            DOBConfig(
+                gain=self.cfg.dob_gain,
+                beta=self.cfg.dob_beta,
+                max_tau=self.cfg.dob_max_tau,
+                act_frac=self.cfg.dob_act_frac,
+            ),
         )
 
     def reset(self, env) -> None:
         self.p_des = ee_pos(env)
         self.R_des = ee_rot(env)
-        q0, _ = joint_state(env)
+        q0, qd0 = joint_state(env)
         self.q_null = q0.copy()
         self._grip = -1.0
         self._plant_gcomp = plant_adds_torque_compensation(env)
+        arm = _arm_controller(env)
+        if hasattr(arm, "actuator_min") and hasattr(arm, "actuator_max"):
+            self._act_min = np.asarray(arm.actuator_min, dtype=float).copy()
+            self._act_max = np.asarray(arm.actuator_max, dtype=float).copy()
+        else:
+            self._act_min = np.full(7, -self.cfg.tau_max, dtype=float)
+            self._act_max = np.full(7, self.cfg.tau_max, dtype=float)
         self.limiter.reset(init_tau=gravity_torques(env))
+        self.dob.reset(arm_mass_matrix(env), qd0)
 
     def set_action(
         self,
@@ -219,7 +239,7 @@ class TaskImpedanceController:
         self.R_des = rotvec_to_mat(dori) @ np.asarray(R_curr, dtype=float).reshape(3, 3)
         self._grip = grip
 
-    def _gains(self, e_p: np.ndarray, e_r: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    def _gains(self) -> tuple[np.ndarray, np.ndarray]:
         kd_p, kd_r = self.cfg.resolved_kd()
         kp = np.array(
             [
@@ -233,13 +253,6 @@ class TaskImpedanceController:
             dtype=float,
         )
         kd = np.array([kd_p, kd_p, kd_p, kd_r, kd_r, kd_r], dtype=float)
-        if self.cfg.recovery_enable:
-            if (
-                float(np.linalg.norm(e_p)) > self.cfg.recovery_pos_thresh
-                or float(np.linalg.norm(e_r)) > self.cfg.recovery_ori_thresh
-            ):
-                kp = kp * self.cfg.recovery_kp_scale
-                kd = kd * self.cfg.recovery_kd_scale
         return kp, kd
 
     def compute_tau(self, env, *, dt: float = 0.002) -> tuple[np.ndarray, np.ndarray, dict]:
@@ -256,8 +269,16 @@ class TaskImpedanceController:
             M, J, pinv_rcond=self.cfg.pinv_rcond
         )
 
+        # Always update DOB for diagnostics; inject compensation only if dob_enable
+        r_est = self.dob.update(M, qd, dt)
+        tau_dob = (
+            self.dob.compensation(self._act_max)
+            if self.cfg.dob_enable
+            else np.zeros(7, dtype=float)
+        )
+
         twist = J @ qd
-        kp, kd = self._gains(e_p, e_r)
+        kp, kd = self._gains()
         a_des = kp * np.concatenate([e_p, e_r]) - kd * twist
 
         if self.cfg.uncouple_pos_ori:
@@ -272,12 +293,19 @@ class TaskImpedanceController:
             tau_null = N.T @ (M @ q_dd_null)
 
         tau_g = gravity_torques(env)
-        tau_raw = J.T @ F + tau_null + tau_g
+        tau_raw = J.T @ F + tau_null + tau_g + tau_dob
         tau_total = self.limiter.apply(tau_raw, dt)
-        saturated = bool(np.any(np.abs(tau_raw) >= self.cfg.tau_max - 1e-6))
+        tau_applied = np.clip(tau_total, self._act_min, self._act_max)
+        saturated = bool(
+            np.any(np.abs(tau_raw) >= self.cfg.tau_max - 1e-6)
+            or np.any(tau_total <= self._act_min + 1e-6)
+            or np.any(tau_total >= self._act_max - 1e-6)
+        )
 
-        # Cancel robosuite 1.4.1's unconditional internal torque_compensation so
-        # the robot executes tau_total exactly once without double gravity bias.
+        # Feed actual actuator-clipped torque into DOB (anti-windup under saturation)
+        self.dob.record_command(tau_applied, tau_g, M, qd)
+
+        # Cancel robosuite 1.4.1's unconditional internal torque_compensation
         tau_cmd = tau_total - tau_g if self._plant_gcomp else tau_total
 
         info = {
@@ -287,10 +315,14 @@ class TaskImpedanceController:
             "e_r_norm": float(np.linalg.norm(e_r)),
             "twist": twist,
             "F": F,
+            "r_est": r_est,
+            "r_est_norm": float(np.linalg.norm(r_est)),
+            "tau_dob": tau_dob,
             "tau_raw": tau_raw,
             "tau": tau_total,
+            "tau_applied": tau_applied,
             "tau_cmd": tau_cmd,
-            "max_abs_tau": float(np.max(np.abs(tau_total))),
+            "max_abs_tau": float(np.max(np.abs(tau_applied))),
             "saturated": saturated,
             "p": p,
             "p_des": self.p_des.copy(),
@@ -312,6 +344,7 @@ class TaskImpedanceController:
         env.timestep += 1
         e_norms: list[float] = []
         max_taus: list[float] = []
+        r_norms: list[float] = []
         sats: list[bool] = []
         last: dict = {}
         act8 = np.zeros(8, dtype=float)
@@ -342,6 +375,7 @@ class TaskImpedanceController:
 
             e_norms.append(info["e_p_norm"])
             max_taus.append(info["max_abs_tau"])
+            r_norms.append(info["r_est_norm"])
             sats.append(info["saturated"])
             last = info
 
@@ -356,6 +390,8 @@ class TaskImpedanceController:
         last["mean_e_p"] = float(np.mean(e_norms)) if e_norms else 0.0
         last["max_e_p"] = float(np.max(e_norms)) if e_norms else 0.0
         last["max_tau"] = float(np.max(max_taus)) if max_taus else 0.0
+        last["mean_r_norm"] = float(np.mean(r_norms)) if r_norms else 0.0
+        last["max_r_norm"] = float(np.max(r_norms)) if r_norms else 0.0
         last["sat_frac"] = float(np.mean(sats)) if sats else 0.0
         last["n_inner"] = n_sub
         last["grip"] = self._grip

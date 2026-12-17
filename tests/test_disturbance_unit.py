@@ -11,9 +11,12 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from act_controls.disturbance import (
+from policy_to_torque.disturbance import (
     DisturbRuntime,
+    UncertaintyConfig,
     baseline_scenarios,
+    combine_forces,
+    phase_b_cases,
     scale_scenario,
 )
 
@@ -51,6 +54,23 @@ class TestDisturbance(unittest.TestCase):
         f2 = rt.force_at(6, obs)
         self.assertIsNotNone(f2)
         self.assertIsNone(rt.force_at(7, obs))
+
+    def test_uncertainty_payload_and_combine(self):
+        u = UncertaintyConfig(unmodeled_payload_kg=2.0)
+        f = u.payload_force_world()
+        self.assertIsNotNone(f)
+        self.assertAlmostEqual(float(f[2]), -19.62, places=3)
+        tot = combine_forces(f, np.array([10.0, 0.0, 0.0]))
+        self.assertTrue(np.allclose(tot, [10.0, 0.0, -19.62]))
+        self.assertIsNone(combine_forces(None, None))
+
+    def test_phase_b_cases_cover_all_classes(self):
+        names = [c.name for c in phase_b_cases()]
+        self.assertIn("clean", names)
+        self.assertIn("sustained_drag_45N", names)
+        self.assertIn("bump_approach_50N", names)
+        self.assertIn("unmodeled_payload_3p5kg", names)
+        self.assertIn("joint_friction_10Nm", names)
 
 
 if __name__ == "__main__":
