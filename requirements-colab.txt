@@ -1,0 +1,7 @@
+# Freezing versions is intentional: HF ACT checkpoints are version-sensitive.
+numpy>=1.24
+mujoco>=3.1.0
+matplotlib>=3.7
+torch
+huggingface_hub
+# Install LeRobot + Aloha env in the notebook with pinned revisions — see notebooks/colab_act_bridge.ipynb

@@ -1,0 +1,50 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+dist/
+build/
+.venv/
+.venv-zoo/
+venv/
+.env
+.python-version
+
+# Tools / IDE
+.cursor/
+.cursorrules
+AGENTS.md
+.idea/
+.vscode/
+*.swp
+.DS_Store
+Thumbs.db
+
+# Notebooks
+.ipynb_checkpoints/
+
+# MuJoCo / local caches
+*.mjcache
+.mujoco/
+
+# Run outputs (keep folder)
+results/*
+!results/.gitkeep
+
+# Data / checkpoints downloaded locally
+data/
+checkpoints/
+*.pt
+*.pth
+*.safetensors
+*.onnx
+
+# OS / misc
+*.log
+*.tmp
+.cache/
+
+# Local scratch notes
+HANDOFF.md
+STATUS.md
