@@ -134,7 +134,7 @@ def main() -> int:
         damping_ratio=args.damping_ratio,
         nullspace_kp=args.nullspace_kp,
         tau_max=args.tau_max,
-        recovery_enable=False,
+        dob_enable=False,
     )
 
     rows = []
@@ -207,7 +207,7 @@ def main() -> int:
         "damping_ratio": args.damping_ratio,
         "nullspace_kp": args.nullspace_kp,
         "tau_max": args.tau_max,
-        "recovery_enable": False,
+        "dob_enable": False,
     }
     report = {"summary": summary, "rows": rows}
     out = ROOT / "results" / "bc_rnn_parity.json"

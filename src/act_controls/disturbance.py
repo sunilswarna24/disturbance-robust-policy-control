@@ -172,3 +172,130 @@ def apply_force_or_clear(env, force: np.ndarray | None) -> None:
         clear_ee_force(env)
     else:
         apply_ee_force(env, force)
+
+
+@dataclass(frozen=True)
+class UncertaintyConfig:
+    """Physically honest plant uncertainties unknown to qfrc_bias."""
+
+    unmodeled_payload_kg: float = 0.0  # constant downward wrist load (-m*g)
+    cube_mass_kg: float | None = None  # perturbed cube_main mass + inertia
+    joint_friction_nm: float = 0.0  # added arm dof_frictionloss (N·m)
+    joint_damping: float = 0.0  # added arm dof_damping (N·m·s/rad)
+
+    def payload_force_world(self) -> np.ndarray | None:
+        if self.unmodeled_payload_kg <= 0.0:
+            return None
+        return np.array([0.0, 0.0, -9.81 * float(self.unmodeled_payload_kg)], dtype=float)
+
+
+@dataclass(frozen=True)
+class StressCase:
+    """One Phase B stress test combining external wrench + plant uncertainty."""
+
+    name: str
+    description: str
+    scenario: DisturbScenario
+    uncertainty: UncertaintyConfig = UncertaintyConfig()
+    timed_start: int = 10
+
+
+def apply_uncertainty(env, unc: UncertaintyConfig) -> np.ndarray | None:
+    """Apply model uncertainties after env.reset(); return constant wrist wrench if any."""
+    from act_controls.franka_lift import _arm_controller, qvel_indices
+
+    idxs = qvel_indices(env)
+    model = env.sim.model
+    arm = _arm_controller(env)
+    if hasattr(arm, "actuator_max"):
+        amax = np.abs(np.asarray(arm.actuator_max, dtype=float))
+        joint_scale = np.minimum(1.0, amax / 40.0)
+    else:
+        joint_scale = np.ones(len(idxs), dtype=float)
+
+    if unc.joint_friction_nm > 0.0:
+        model.dof_frictionloss[idxs] = (
+            model.dof_frictionloss[idxs] + float(unc.joint_friction_nm) * joint_scale
+        )
+    if unc.joint_damping > 0.0:
+        model.dof_damping[idxs] = (
+            model.dof_damping[idxs] + float(unc.joint_damping) * joint_scale
+        )
+    if unc.cube_mass_kg is not None and unc.cube_mass_kg > 0.0:
+        for i in range(int(model.nbody)):
+            name = model.body_id2name(i)
+            if name and "cube" in name.lower():
+                m0 = max(float(model.body_mass[i]), 1e-6)
+                scale = float(unc.cube_mass_kg) / m0
+                model.body_mass[i] = float(unc.cube_mass_kg)
+                model.body_inertia[i] = model.body_inertia[i] * scale
+                break
+    env.sim.forward()
+    return unc.payload_force_world()
+
+
+def combine_forces(
+    f_const: np.ndarray | None,
+    f_dyn: np.ndarray | None,
+) -> np.ndarray | None:
+    if f_const is None and f_dyn is None:
+        return None
+    out = np.zeros(3, dtype=float)
+    if f_const is not None:
+        out = out + np.asarray(f_const, dtype=float)
+    if f_dyn is not None:
+        out = out + np.asarray(f_dyn, dtype=float)
+    return out
+
+
+def phase_b_cases() -> list[StressCase]:
+    """Focused Phase B benchmark suite (4 distinct uncertainty/disturbance classes)."""
+    none_sc = DisturbScenario("none", "No external wrench.", (0.0, 0.0, 0.0), 0, "none")
+    return [
+        StressCase(
+            name="clean",
+            description="Clean Lift (Phase A parity check; zero regression bar).",
+            scenario=none_sc,
+        ),
+        StressCase(
+            name="sustained_drag_45N",
+            description="45 N sustained lateral cable/hose drag during reach, grasp, and lift.",
+            scenario=scale_scenario(
+                DisturbScenario(
+                    "sustained_side",
+                    "Constant lateral load (hose / cable drag).",
+                    (0.7, 0.7, 0.0),
+                    duration_steps=45,
+                    phase="timed",
+                ),
+                45.0,
+            ),
+            timed_start=8,
+        ),
+        StressCase(
+            name="bump_approach_50N",
+            description="50 N side knock while reaching toward the cube.",
+            scenario=scale_scenario(
+                DisturbScenario(
+                    "bump_approach",
+                    "Side bump while reaching.",
+                    (1.0, 0.0, 0.0),
+                    duration_steps=10,
+                    phase="approach",
+                ),
+                50.0,
+            ),
+        ),
+        StressCase(
+            name="unmodeled_payload_3p5kg",
+            description="3.5 kg (~34.3 N) unmodeled wrist payload missing from gravity model.",
+            scenario=none_sc,
+            uncertainty=UncertaintyConfig(unmodeled_payload_kg=3.5),
+        ),
+        StressCase(
+            name="joint_friction_10Nm",
+            description="Unmodeled joint stiction (+10 N·m shoulder/elbow, +3 N·m wrist) and +3 N·m·s/rad damping.",
+            scenario=none_sc,
+            uncertainty=UncertaintyConfig(joint_friction_nm=10.0, joint_damping=3.0),
+        ),
+    ]
